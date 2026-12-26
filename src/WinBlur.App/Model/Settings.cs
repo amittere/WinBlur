@@ -248,6 +248,8 @@ namespace WinBlur.App.Model
 
         public async Task Initialize()
         {
+            await NewsBlurOAuth.HasSavedTokensAsync();
+
             // Check to see if this user's settings have been migrated to LocalSettings.
             var localSettings = ApplicationData.Current.LocalSettings;
             uint version = ApplicationData.Current.Version;
