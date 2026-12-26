@@ -20,15 +20,18 @@ namespace WinBlur.Shared
     public static class NewsBlurOAuth
     {
         // Register a public authorization-code client with NewsBlur. Do not put a client secret in the app.
+        // NewsBlur ignores the port when matching loopback redirect URIs (RFC 8252 section 7.3).
         public static readonly string ClientId = "nBRKOtgkXO6Gt7QLvxtGrKxeTw2X9F70QWmr8Xx4";
-        public static readonly string CallbackAuthority = "oauth-callback";
-        public static readonly Uri CallbackUri = new Uri("http://127.0.0.1:8080/callback");
+        public static readonly Uri CallbackUri = new Uri("http://127.0.0.1/callback");
         public static readonly Uri AuthorizeUri = new Uri("https://www.newsblur.com/oauth/authorize");
         public static readonly Uri TokenUri = new Uri("https://www.newsblur.com/oauth/token");
+
         private const string Resource = "WinBlur.NewsBlurOAuth";
         private const string CredentialName = "tokens";
-        private const long DefaultExpiresInSeconds = 3600; // Default to 1 hour if the server does not provide an expires_in value.
-        private const long MaxExpiresInSeconds = 10 * 365 * 24 * 60 * 60; // Ignore implausible expires_in values (> 10 years).
+
+        private const long DefaultExpiresInSeconds = 3600;
+        private const long MaxExpiresInSeconds = 10 * 365 * 24 * 60 * 60;
+
         private static readonly HttpClient tokenHttpClient = CreateTokenHttpClient();
         private static volatile OAuthTokens cachedTokens;
 
@@ -241,14 +244,18 @@ namespace WinBlur.Shared
         public static async Task SignInAsync(WindowId parentWindowId, CancellationToken cancellationToken)
         {
             using var listenerCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var listener = new TcpListener(IPAddress.Loopback, CallbackUri.Port);
+
+            // Port 0 lets the OS choose a free port.
+            var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
+
             Task callbackTask = null;
             try
             {
-                callbackTask = CompleteLoopbackAsync(listener, listenerCancellation.Token);
+                var redirectUri = new UriBuilder(CallbackUri) { Port = ((IPEndPoint)listener.LocalEndpoint).Port }.Uri;
+                callbackTask = CompleteLoopbackAsync(listener, redirectUri, listenerCancellation.Token);
 
-                var request = AuthRequestParams.CreateForAuthorizationCodeRequest(ClientId, CallbackUri);
+                var request = AuthRequestParams.CreateForAuthorizationCodeRequest(ClientId, redirectUri);
                 request.Scope = "read write";
                 var authTask = OAuth2Manager.RequestAuthWithParamsAsync(parentWindowId, AuthorizeUri, request).AsTask(cancellationToken);
 
@@ -283,7 +290,7 @@ namespace WinBlur.Shared
             }
         }
 
-        private static async Task CompleteLoopbackAsync(TcpListener listener, CancellationToken cancellationToken)
+        private static async Task CompleteLoopbackAsync(TcpListener listener, Uri redirectUri, CancellationToken cancellationToken)
         {
             while (true)
             {
@@ -304,10 +311,10 @@ namespace WinBlur.Shared
 
                     string[] parts = line.ToString().TrimEnd('\r').Split(' ');
                     if (line.Length < 8192 && parts.Length == 3 && parts[0] == "GET" &&
-                        parts[1].StartsWith(CallbackUri.AbsolutePath + "?", StringComparison.Ordinal) &&
-                        Uri.TryCreate(CallbackUri, parts[1], out var responseUri) &&
-                        responseUri.Host == CallbackUri.Host && responseUri.Port == CallbackUri.Port &&
-                        responseUri.AbsolutePath == CallbackUri.AbsolutePath)
+                        parts[1].StartsWith(redirectUri.AbsolutePath + "?", StringComparison.Ordinal) &&
+                        Uri.TryCreate(redirectUri, parts[1], out var responseUri) &&
+                        responseUri.Host == redirectUri.Host && responseUri.Port == redirectUri.Port &&
+                        responseUri.AbsolutePath == redirectUri.AbsolutePath)
                     {
                         handled = OAuth2Manager.CompleteAuthRequest(responseUri);
                     }

@@ -1,16 +1,11 @@
-﻿using Microsoft.Security.Authentication.OAuth;
-using Microsoft.UI;
-using Microsoft.UI.Dispatching;
+﻿using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
-using Microsoft.Windows.AppLifecycle;
 using System;
 using System.IO;
 using WinBlur.App.Helpers;
 using WinBlur.App.Model;
-using WinBlur.Shared;
 using Windows.ApplicationModel;
-using Windows.ApplicationModel.Activation;
 using AppInstance = Microsoft.Windows.AppLifecycle.AppInstance;
 
 namespace WinBlur.App
@@ -25,8 +20,6 @@ namespace WinBlur.App
         public static NewsBlurClient Client { get; set; }
         public static Settings Settings { get; set; }
         public static TestModeHelper TestModeHelper { get; private set; }
-        private AppInstance appInstance;
-        private DispatcherQueue dispatcherQueue;
 
         /// <summary>
         /// Initializes the singleton application object.  This is the first line of authored code
@@ -43,10 +36,7 @@ namespace WinBlur.App
         /// <param name="args">Details about the launch request and process.</param>
         protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
         {
-            dispatcherQueue = DispatcherQueue.GetForCurrentThread();
-            appInstance = AppInstance.GetCurrent();
-            appInstance.Activated += OnActivated;
-
+            var appInstance = AppInstance.GetCurrent();
             var mainInstance = AppInstance.FindOrRegisterForKey("main");
             if (!mainInstance.IsCurrent)
             {
@@ -80,24 +70,6 @@ namespace WinBlur.App
 
             WindowHandle = WinRT.Interop.WindowNative.GetWindowHandle(Window);
             SetWindowIcon();
-        }
-
-        private void OnActivated(object sender, AppActivationArguments args)
-        {
-            if (args.Kind == ExtendedActivationKind.Protocol)
-            {
-                var protocolArgs = (ProtocolActivatedEventArgs)args.Data;
-                dispatcherQueue.TryEnqueue(() =>
-                {
-                    if (protocolArgs.Uri.Authority == NewsBlurOAuth.CallbackAuthority)
-                    {
-                        if (OAuth2Manager.CompleteAuthRequest(protocolArgs.Uri))
-                        {
-                            Window.Activate();
-                        }
-                    }
-                });
-            }
         }
 
         private void SetWindowIcon()
