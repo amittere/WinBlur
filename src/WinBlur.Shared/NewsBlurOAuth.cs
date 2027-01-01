@@ -165,10 +165,9 @@ namespace WinBlur.Shared
                     expiry.Type == JTokenType.Integer)
                 {
                     long seconds = (long)expiry;
-                    if (seconds > 0 &&
-                        seconds <= MaxExpiresInSeconds)
+                    if (seconds > 0)
                     {
-                        expiresIn = seconds;
+                        expiresIn = Math.Min(seconds, MaxExpiresInSeconds);
                     }
                 }
 
