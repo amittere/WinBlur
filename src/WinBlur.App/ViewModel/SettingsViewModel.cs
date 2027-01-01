@@ -212,6 +212,10 @@ namespace WinBlur.App.ViewModel
         {
             get
             {
+                if (NewsBlurOAuth.HasTokens && App.Client.Users.TryGetValue(App.Client.MyUserID, out var user))
+                {
+                    return user.Username ?? string.Empty;
+                }
                 if (!string.IsNullOrEmpty(App.Settings.LoginUsername))
                 {
                     return App.Settings.LoginUsername;
@@ -297,33 +301,6 @@ namespace WinBlur.App.ViewModel
             App.Settings.ReadingModeSettings.Clear();
             NotifyPropertyChanged(nameof(ShowReadingModeClearOverrides));
             return count;
-        }
-
-        public async Task SignOut()
-        {
-            try
-            {
-                await App.Client.Logout();
-                // We don't really care if this succeeds or not, because it just
-                // invalidates the cookie.
-            }
-            catch (Exception)
-            {
-            }
-
-            // Clear out settings
-            App.Settings.DeleteSettings();
-            App.Settings.ClearLoginCredentials();
-
-            // Clear app badge
-            BadgeHelper.UpdateNumericBadge(0);
-
-            // Delete the cookie from the httpclient
-            App.Client.DeleteCookies();
-
-            // Reset application global objects
-            App.Client = new NewsBlurClient();
-            App.Settings = new Settings();
         }
 
         private int BackgroundTaskFreqToPickerIndex(int freq)
