@@ -8,6 +8,9 @@ namespace WinBlur.App.Helpers
     {
         public static async void DisplayErrorMessage(string title, string description)
         {
+            // Requests failing during sign-out aren't worth reporting.
+            if (App.IsSigningOut) return;
+
             try
             {
                 ContentDialog dialog = new ContentDialog()

@@ -10,14 +10,12 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using WinBlur.App.ViewModel;
 using WinBlur.Shared;
 using Windows.Security.Credentials;
 using Windows.UI;
 using Windows.Web.Http;
 using Windows.Web.Http.Filters;
 using Windows.Web.Http.Headers;
-using static System.Net.Mime.MediaTypeNames;
 
 namespace WinBlur.App.Model
 {
@@ -41,6 +39,8 @@ namespace WinBlur.App.Model
         #endregion Properties
 
         #region Events
+
+        public event EventHandler AuthenticationFailed;
 
         public event EventHandler UnreadCountsChanged;
         public void NotifyUnreadCountsChanged()
@@ -78,34 +78,6 @@ namespace WinBlur.App.Model
         #endregion
 
         #region Login
-
-        public async Task<string> Signup(string username, string password, string email)
-        {
-            List<KeyValuePair<string, string>> data = new List<KeyValuePair<string, string>>
-            {
-                new KeyValuePair<string, string>("username", username),
-                new KeyValuePair<string, string>("password", password),
-                new KeyValuePair<string, string>("email", email)
-            };
-            HttpFormUrlEncodedContent requestData = new HttpFormUrlEncodedContent(data);
-
-            Uri requestUri = new Uri(m_baseUri, "/api/signup");
-            return await SendPostRequestAsync(requestUri, requestData);
-        }
-
-        public async Task<string> Signup(string username, string password, string email, CancellationToken token)
-        {
-            List<KeyValuePair<string, string>> data = new List<KeyValuePair<string, string>>
-            {
-                new KeyValuePair<string, string>("username", username),
-                new KeyValuePair<string, string>("password", password),
-                new KeyValuePair<string, string>("email", email)
-            };
-            HttpFormUrlEncodedContent requestData = new HttpFormUrlEncodedContent(data);
-
-            Uri requestUri = new Uri(m_baseUri, "/api/signup");
-            return await SendPostRequestAsync(requestUri, requestData, token);
-        }
 
         public async Task<string> Login(string username, string password)
         {
@@ -1281,17 +1253,15 @@ namespace WinBlur.App.Model
 
         private async Task<string> SendGetRequestAsync(Uri requestUri, CancellationToken token = default)
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+            string accessToken = null;
             if (NewsBlurOAuth.HasTokens)
             {
-                string accessToken = await NewsBlurOAuth.GetAccessTokenAsync(token);
-                if (accessToken == null) throw new InvalidOperationException("Not logged in.");
-                request.Headers.Authorization = new HttpCredentialsHeaderValue("Bearer", accessToken);
+                accessToken = await GetAccessTokenAsync(null, token);
             }
             else
             {
-                bool IsLoggedIn = HasValidSessionCookie();
-                if (!IsLoggedIn)
+                bool isLoggedIn = HasValidSessionCookie();
+                if (!isLoggedIn)
                 {
                     // We have no valid cookie. Check to see if we have credentials saved
                     // If so, attempt to login
@@ -1300,31 +1270,44 @@ namespace WinBlur.App.Model
                     {
                         cred.RetrievePassword();
                         string s = await App.Client.Login(cred.UserName, cred.Password);
-                        JObject json = JObject.Parse(s);
-                        if ((int)json["code"] == 1 && (bool)json["authenticated"] == true)
-                        {
-                            IsLoggedIn = true;
-                        }
+                        isLoggedIn = IsAuthenticated(s);
                     }
                     else if (App.Settings.LoginUsername != "")
                     {
                         string s = await App.Client.Login(App.Settings.LoginUsername, "");
-                        JObject json = JObject.Parse(s);
-                        if ((int)json["code"] == 1 && (bool)json["authenticated"] == true)
-                        {
-                            IsLoggedIn = true;
-                        }
+                        isLoggedIn = IsAuthenticated(s);
                     }
                 }
 
-                if (!IsLoggedIn)
+                if (!isLoggedIn)
                 {
-                    // Logging in failed - clear login creds and crash so next launch forces a new login.
-                    App.Settings.ClearLoginCredentials();
-                    throw new Exception("Not logged in!");
+                    throw ReportAuthenticationFailure();
                 }
             }
 
+            string str = await GetResponseAsync(requestUri, accessToken, token);
+            bool authenticated = IsAuthenticated(str);
+
+            if (!authenticated && accessToken != null)
+            {
+                // NewsBlur can reject a token which hasn't expired, so refresh it and try once more.
+                accessToken = await GetAccessTokenAsync(accessToken, token);
+                str = await GetResponseAsync(requestUri, accessToken, token);
+                authenticated = IsAuthenticated(str);
+            }
+
+            if (!authenticated) throw ReportAuthenticationFailure();
+
+            return str;
+        }
+
+        private async Task<string> GetResponseAsync(Uri requestUri, string accessToken, CancellationToken token)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+            if (accessToken != null)
+            {
+                request.Headers.Authorization = new HttpCredentialsHeaderValue("Bearer", accessToken);
+            }
 
             HttpResponseMessage response = await m_httpClient.SendRequestAsync(request).AsTask(token);
             token.ThrowIfCancellationRequested();
@@ -1341,7 +1324,8 @@ namespace WinBlur.App.Model
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, requestUri);
             request.Content = requestData;
-            if (requestUri.AbsolutePath != "/api/login" && requestUri.AbsolutePath != "/api/signup" && NewsBlurOAuth.HasTokens)
+
+            if (NewsBlurOAuth.HasTokens)
             {
                 string accessToken = await NewsBlurOAuth.GetAccessTokenAsync(token);
                 if (accessToken == null) throw new InvalidOperationException("Not logged in.");
@@ -1357,6 +1341,30 @@ namespace WinBlur.App.Model
             token.ThrowIfCancellationRequested();
 
             return str;
+        }
+
+        private async Task<string> GetAccessTokenAsync(string rejectedToken, CancellationToken token)
+        {
+            string accessToken = await NewsBlurOAuth.GetAccessTokenAsync(token, rejectedToken);
+            if (accessToken != null) return accessToken;
+
+            // Tokens which are still present but can't be refreshed are no longer any good.
+            if (NewsBlurOAuth.HasTokens) throw ReportAuthenticationFailure();
+            throw new InvalidOperationException("Not logged in.");
+        }
+
+        private static bool IsAuthenticated(string body)
+        {
+            return JObject.Parse(body) is JObject json &&
+                   json["authenticated"] is JValue { Type: JTokenType.Boolean } authenticated &&
+                   (bool)authenticated;
+        }
+
+        // The app handles the event by signing out and restarting.
+        private InvalidOperationException ReportAuthenticationFailure()
+        {
+            AuthenticationFailed?.Invoke(this, EventArgs.Empty);
+            return new InvalidOperationException("Authentication failed.");
         }
 
         public bool HasValidSessionCookie()

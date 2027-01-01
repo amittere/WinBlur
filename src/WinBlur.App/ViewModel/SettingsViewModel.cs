@@ -303,40 +303,6 @@ namespace WinBlur.App.ViewModel
             return count;
         }
 
-        public async Task SignOut()
-        {
-            BackgroundTaskManager.UnregisterBackgroundTask();
-            try
-            {
-                if (!NewsBlurOAuth.HasTokens)
-                {
-                    // We don't really care if this succeeds or not, because it just
-                    // invalidates the cookie.
-                    await App.Client.Logout();
-                }
-            }
-            catch (Exception)
-            {
-            }
-
-            // Clear the OAuth credential even if server logout is unavailable.
-            await NewsBlurOAuth.ClearAsync();
-
-            // Clear out settings
-            App.Settings.DeleteSettings();
-            App.Settings.ClearLoginCredentials();
-
-            // Clear app badge
-            BadgeHelper.UpdateNumericBadge(0);
-
-            // Delete the cookie from the httpclient
-            App.Client.DeleteCookies();
-
-            // Reset application global objects
-            App.Client = new NewsBlurClient();
-            App.Settings = new Settings();
-        }
-
         private int BackgroundTaskFreqToPickerIndex(int freq)
         {
             if (freq == 15) return 0;

@@ -50,13 +50,9 @@ namespace WinBlur.App
 
         private async void SignOutDialog_PrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
         {
-            var deferral = args.GetDeferral();
-
-            await viewModel.SignOut();
-
-            // Navigate the root page
-            App.Window.RootFrame.Navigate(typeof(LoginPage), "logout");
-            deferral.Complete();
+            // Keeps the dialog open until the app restarts.
+            args.GetDeferral();
+            await App.TrySignOutAsync();
         }
 
         #endregion UI Event Handlers

@@ -133,6 +133,14 @@ namespace WinBlur.Shared
 
             using var content = new FormUrlEncodedContent(parameters);
             using var response = await tokenHttpClient.PostAsync(TokenUri, content, cancellationToken);
+
+            // A null result means NewsBlur no longer accepts the refresh token.
+            if (request.GrantType == "refresh_token" &&
+                response.StatusCode == HttpStatusCode.BadRequest &&
+                IsInvalidGrant(await response.Content.ReadAsStringAsync(cancellationToken)))
+            {
+                return null;
+            }
             response.EnsureSuccessStatusCode();
 
             try
@@ -190,11 +198,28 @@ namespace WinBlur.Shared
                    tokens.ExpiresAt > DateTimeOffset.UtcNow.AddMinutes(2);
         }
 
-        public static async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default)
+        private static bool IsInvalidGrant(string body)
         {
-            if (IsValidToken(cachedTokens))
+            try
             {
-                return cachedTokens.AccessToken;
+                return JObject.Parse(body)["error"]?.ToString() == "invalid_grant";
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Returns null if not signed in, or if the token can't be refreshed.
+        /// Pass the token NewsBlur rejected to force a refresh.
+        /// </summary>
+        public static async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default, string rejectedToken = null)
+        {
+            var tokens = cachedTokens;
+            if (IsValidToken(tokens) && tokens.AccessToken != rejectedToken)
+            {
+                return tokens.AccessToken;
             }
 
             using (await AcquireLockAsync(cancellationToken))
@@ -204,7 +229,7 @@ namespace WinBlur.Shared
                 // Another process may have refreshed and rotated the saved token.
                 cachedTokens = Load();
 
-                if (IsValidToken(cachedTokens))
+                if (IsValidToken(cachedTokens) && cachedTokens.AccessToken != rejectedToken)
                 {
                     return cachedTokens.AccessToken;
                 }
@@ -216,7 +241,13 @@ namespace WinBlur.Shared
                 var request = TokenRequestParams.CreateForRefreshToken(cachedTokens.RefreshToken);
                 request.ClientId = ClientId;
 
-                cachedTokens = await RequestTokensAsync(request, cachedTokens.RefreshToken, cancellationToken);
+                // Not cancellable: NewsBlur may already have rotated the refresh token.
+                var refreshed = await RequestTokensAsync(request, cachedTokens.RefreshToken, CancellationToken.None);
+                if (refreshed == null)
+                {
+                    return null;
+                }
+                cachedTokens = refreshed;
                 Save(cachedTokens);
 
                 return cachedTokens.AccessToken;

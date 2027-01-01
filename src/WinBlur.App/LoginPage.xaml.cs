@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Navigation;
 using System;
 using System.ComponentModel;
 using System.Threading;
@@ -40,6 +41,24 @@ namespace WinBlur.App
             DataContext = this;
             IsSigningIn = false;
             SignInProgressText = "";
+        }
+
+        protected override void OnNavigatedTo(NavigationEventArgs e)
+        {
+            base.OnNavigatedTo(e);
+
+            if (e.Parameter as string == App.AuthenticationFailedParameter)
+            {
+                Loaded += OnLoaded;
+            }
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            Loaded -= OnLoaded;
+            DialogHelper.DisplayInfoMessage(
+                "Please sign in again",
+                "Your NewsBlur sign-in is no longer valid, so you've been signed out and app settings have been reset.");
         }
 
         private async void LoginButton_Click(object sender, RoutedEventArgs e)
